@@ -1,0 +1,167 @@
+from googleapiclient.discovery import build
+from transformers import pipeline
+import pandas as pd
+import re
+from datetime import datetime
+
+API_KEY = "YOUR_API_KEY"
+
+youtube = build(
+    "youtube",
+    "v3",
+    developerKey=API_KEY
+)
+
+emotion_model = pipeline(
+    "text-classification",
+    model="j-hartmann/emotion-english-distilroberta-base",
+    top_k=1
+)
+
+def get_video_id(url):
+
+    if "watch?v=" in url:
+        return url.split("watch?v=")[1].split("&")[0]
+
+    if "youtu.be/" in url:
+        return url.split("youtu.be/")[1]
+
+    return url
+
+def preprocess_text(text):
+
+    text = re.sub(r"http\S+", "", text)
+
+    text = re.sub(r"\s+", " ", text)
+
+    return text.strip()
+
+def predict_emotion(comment):
+
+    try:
+
+        result = emotion_model(comment[:512])
+
+        return result[0][0]["label"]
+
+    except:
+
+        return "neutral"
+
+def fetch_comments(video_id):
+
+    all_comments = []
+
+    request = youtube.commentThreads().list(
+        part="snippet",
+        videoId=video_id,
+        maxResults=100,
+        textFormat="plainText"
+    )
+
+    response = request.execute()
+
+    while True:
+
+        for item in response["items"]:
+
+            comment_data = item["snippet"]["topLevelComment"]["snippet"]
+
+            username = comment_data["authorDisplayName"]
+
+            comment = comment_data["textDisplay"]
+
+            published_time = comment_data["publishedAt"]
+
+            likes = comment_data["likeCount"]
+
+            clean_comment = preprocess_text(comment)
+
+            emotion = predict_emotion(clean_comment)
+
+            formatted_time = datetime.strptime(
+                published_time,
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+
+            formatted_time = formatted_time.strftime(
+                "%d-%m-%Y %H:%M:%S"
+            )
+
+            all_comments.append({
+
+                "Username": username,
+
+                "Comment": comment,
+
+                "Emotion": emotion,
+
+                "Likes": likes,
+
+                "Comment Time": formatted_time
+
+            })
+
+        if "nextPageToken" not in response:
+            break
+
+        request = youtube.commentThreads().list(
+            part="snippet",
+            videoId=video_id,
+            pageToken=response["nextPageToken"],
+            maxResults=100,
+            textFormat="plainText"
+        )
+
+        response = request.execute()
+
+    return all_comments
+
+def display_results(dataframe):
+
+    print("\n")
+    print("=" * 90)
+    print("        YOUTUBE COMMENTS EMOTION ANALYSIS USING GENERATIVE AI")
+    print("=" * 90)
+
+    for index, row in dataframe.iterrows():
+
+        print(f"\nComment Number : {index + 1}")
+
+        print(f"Username       : {row['Username']}")
+
+        print(f"Comment        : {row['Comment']}")
+
+        print(f"Detected Mood  : {row['Emotion']}")
+
+        print(f"Likes          : {row['Likes']}")
+
+        print(f"Comment Time   : {row['Comment Time']}")
+
+        print("-" * 90)
+
+video_link = input("Paste YouTube Video URL : ")
+
+video_id = get_video_id(video_link)
+
+comments = fetch_comments(video_id)
+
+df = pd.DataFrame(comments)
+
+display_results(df)
+
+emotion_summary = df["Emotion"].value_counts()
+
+print("\n")
+print("=" * 40)
+print("EMOTION SUMMARY")
+print("=" * 40)
+
+print(emotion_summary)
+
+df.to_csv(
+    "youtube_comments_emotion_analysis.csv",
+    index=False
+)
+
+print("\nCSV File Saved Successfully")
